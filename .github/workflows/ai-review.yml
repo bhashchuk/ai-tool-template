@@ -81,12 +81,15 @@ jobs:
 
             Output:
             1. Inline comments (create_inline_comment) only for blocking issues, on the exact line.
-            2. Return `summary` as markdown with these sections; a later step posts it:
+            2. Return `summary` as markdown with these sections; a later step posts it and
+               fails the check if Blocking is not exactly `None`:
                - Risk: your Low/Medium/High assessment, and flag any mismatch with the author's `Level:`.
                - Blocking
                - Should fix
                - Where the human should look
-               Write "None" for an empty section. No praise and no restating the diff.
+            Write a single line `None` for an empty section (no bullets). No praise and no
+            restating the diff. Put every merge-blocking finding under Blocking; Should fix
+            is advisory only and must not duplicate Blocking.
           claude_args: |
             --model ${{ vars.AI_REVIEW_MODEL || 'claude-sonnet-5-5' }}
             --max-turns 20
@@ -111,6 +114,26 @@ jobs:
               issue_number: context.payload.pull_request.number,
               body: `## AI review\n\n${summary}`,
             });
+
+            // Fail the check when Blocking is anything other than a lone "None".
+            // pull_request_target runs this file from the base branch, so this gate only
+            // applies after this change is on the PR's base (usually main).
+            const section = summary.match(
+              /(?:^|\n)(?:#{1,3}\s*)?(?:\*\*)?Blocking(?:\*\*)?\s*\r?\n([\s\S]*?)(?=\r?\n(?:#{1,3}\s*)?(?:\*\*)?(?:Should fix|Where the human should look)(?:\*\*)?\s*\r?\n|$)/i,
+            );
+            if (!section) {
+              core.setFailed('AI review summary is missing a Blocking section.');
+              return;
+            }
+            const blocking = section[1]
+              .replace(/^[-*]\s+/gm, '')
+              .replace(/\*\*/g, '')
+              .trim();
+            if (!/^none\.?$/i.test(blocking)) {
+              core.setFailed(
+                'AI review found blockers. Resolve the Blocking items (or get an explicit waiver) before merge.',
+              );
+            }
 
       - name: Fail when no summary came back
         if: steps.claude.outputs.structured_output == ''
